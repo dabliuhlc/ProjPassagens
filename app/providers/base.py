@@ -16,6 +16,9 @@ class FlightProvider(ABC):
     """Interface every price source must implement."""
 
     name: str = "abstract"
+    # True for providers that hit the network (rate-limited, latency-bound). The
+    # optimizer uses this to parallelize price fetching and to guard API quotas.
+    is_network: bool = False
 
     @abstractmethod
     def price(self, origin: str, destination: str, day: date) -> float | None:

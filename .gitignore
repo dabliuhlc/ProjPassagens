@@ -10,3 +10,5 @@ env/
 .ruff_cache/
 .DS_Store
 *.log
+.env
+.price_cache.sqlite*

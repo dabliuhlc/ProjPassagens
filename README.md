@@ -46,19 +46,26 @@ trecho a um `FlightProvider` (`app/providers/`).
 
 - **`mock`** (padrão): preços determinísticos sintetizados a partir de
   distância geográfica, dia da semana e sazonalidade. Roda 100% offline.
-- **`amadeus`**: adaptador pronto para a API Amadeus Self-Service. Basta
-  definir `AMADEUS_CLIENT_ID` e `AMADEUS_CLIENT_SECRET` e escolher
-  `provider: "amadeus"` na busca. (Kiwi/Tequila, Skyscanner etc. seguem o mesmo
+- **`amadeus`**: cliente real da API Amadeus Self-Service — token OAuth com
+  expiração, retry/backoff em rate-limit, sessão reutilizada e **cache
+  persistente** em disco. (Kiwi/Tequila, Skyscanner etc. seguem o mesmo
   contrato.)
 
-## Como rodar
+## Como rodar (offline, mock)
 
 ```bash
 pip install -r requirements.txt
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload      # UI em http://localhost:8000
 ```
 
-Abra <http://localhost:8000> para a interface web, ou chame a API:
+Ou pela linha de comando:
+
+```bash
+python -m app.cli --origin Porto --from 2026-08-01 --to 2026-08-15 \
+    --min-days 7 --destinations 3
+```
+
+Ou pela API:
 
 ```bash
 curl -X POST http://localhost:8000/api/search \
@@ -72,6 +79,43 @@ curl -X POST http://localhost:8000/api/search \
         "unit": "countries"
       }'
 ```
+
+## Cenário real (preços da Amadeus)
+
+1. **Crie uma conta gratuita** em <https://developers.amadeus.com> →
+   *My Self-Service Workspace* → crie um app para obter a **API Key** e o
+   **API Secret**.
+2. **Configure as credenciais:**
+   ```bash
+   cp .env.example .env
+   # edite .env e preencha:
+   #   PROVIDER=amadeus
+   #   AMADEUS_CLIENT_ID=sua_key
+   #   AMADEUS_CLIENT_SECRET=seu_secret
+   #   AMADEUS_ENV=test          # gratuito, dados reais (porém em cache)
+   ```
+3. **Rode uma busca real.** Com provedor real convém **limitar os candidatos**
+   (a API tem cota); a busca "toda a Europa" faria milhares de consultas e é
+   bloqueada por segurança (`MAX_REAL_LEGS`):
+   ```bash
+   python -m app.cli --origin Porto --from 2026-08-01 --to 2026-08-15 \
+       --min-days 7 --destinations 3 --provider amadeus \
+       --candidates Roma,Praga,Amsterda,Barcelona,Paris,Milao
+   ```
+
+Detalhes que tornam o cenário real prático:
+
+- **Cache persistente** (SQLite, `.price_cache.sqlite`): cada trecho é
+  consultado no máximo uma vez por TTL, então buscas repetidas são instantâneas
+  e a cota é preservada. Até "nenhum voo encontrado" é cacheado.
+- **Concorrência** (`FETCH_WORKERS`): os preços são buscados em paralelo, então
+  a latência é limitada pela vazão, não pela soma dos round-trips.
+- **Proteção de cota** (`MAX_REAL_LEGS`): buscas que estourariam o limite de
+  consultas retornam uma mensagem explicativa em vez de queimar a cota.
+
+> **Nota:** o ambiente `test` da Amadeus é gratuito e retorna tarifas reais,
+> porém de um dataset em cache e com cobertura limitada de rotas — ideal para
+> desenvolvimento. Para tarifas ao vivo use `AMADEUS_ENV=production` (plano pago).
 
 ## Testes
 
@@ -87,19 +131,28 @@ otimizador realmente encontra o custo mínimo em um caso pequeno.
 ```
 app/
   main.py            # API FastAPI + serve a UI
+  cli.py             # Interface de linha de comando
+  config.py          # Configuração via ambiente / .env
   models.py          # Modelos de request/response (Pydantic)
   optimizer.py       # Motor de otimização de rotas (Held-Karp)
   data/airports.py   # Aeroportos/cidades + coordenadas
-  providers/         # Fontes de preço plugáveis (mock, amadeus)
+  providers/
+    base.py          # Interface FlightProvider
+    mock.py          # Preços simulados determinísticos (offline)
+    amadeus.py       # Cliente real da Amadeus (token, retry, backoff)
+    cache.py         # Cache persistente de preços (SQLite)
   static/index.html  # Interface web
 tests/
-  test_optimizer.py
+  test_optimizer.py  # Motor + verificação por força bruta + guarda de cota
+  test_providers.py  # Amadeus (stub HTTP), cache, seleção de provider
+  test_cli.py        # Smoke da CLI
 ```
 
 ## Próximos passos
 
-- Cache e rate-limiting no provider real (o otimizador faz muitas consultas de
-  trecho).
-- Custo de hospedagem por noite (hoje otimiza só a passagem aérea).
+- Custo de hospedagem por noite (hoje otimiza só a passagem aérea) — isso muda
+  quantas noites vale a pena ficar em cada cidade.
 - Preferências: evitar voos noturnos, limitar número de conexões, orçamento
   máximo.
+- Descoberta de destinos com API real: hoje o modo "toda a Europa" é do mock;
+  com provider real convém partir de uma lista de candidatos.

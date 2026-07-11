@@ -40,6 +40,9 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from concurrent.futures import ThreadPoolExecutor
+
+from .config import settings
 from .data.airports import AIRPORTS, get_airport, resolve
 from .models import (
     DestinationUnit,
@@ -87,20 +90,46 @@ def _candidate_pool(request: SearchRequest, origin_code: str) -> list[str]:
     return pool
 
 
-def _build_price_table(
-    provider: FlightProvider, origin: str, pool: list[str], days: list[date]
-) -> dict[tuple[str, str, date], float]:
-    """Precompute every leg price we might need (origin<->pool and pool<->pool)."""
+def _leg_queries(
+    origin: str, pool: list[str], days: list[date]
+) -> list[tuple[str, str, date]]:
+    """Every (src, dst, day) leg the optimizer might price."""
     nodes = [origin] + pool
-    table: dict[tuple[str, str, date], float] = {}
+    queries = []
     for src in nodes:
         for dst in nodes:
             if src == dst:
                 continue
             for day in days:
-                p = provider.price(src, dst, day)
-                if p is not None:
-                    table[(src, dst, day)] = p
+                queries.append((src, dst, day))
+    return queries
+
+
+def _build_price_table(
+    provider: FlightProvider,
+    queries: list[tuple[str, str, date]],
+    workers: int,
+) -> dict[tuple[str, str, date], float]:
+    """Price every requested leg, in parallel for network providers.
+
+    CPU-bound (mock) providers run serially — threads would only add overhead.
+    Network providers fan out across a bounded thread pool so end-to-end latency
+    is governed by throughput, not the sum of per-request round trips.
+    """
+    table: dict[tuple[str, str, date], float] = {}
+    if provider.is_network and workers > 1:
+        def fetch(q):
+            return q, provider.price(*q)
+
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for (src, dst, day), price in ex.map(fetch, queries):
+                if price is not None:
+                    table[(src, dst, day)] = price
+    else:
+        for src, dst, day in queries:
+            price = provider.price(src, dst, day)
+            if price is not None:
+                table[(src, dst, day)] = price
     return table
 
 
@@ -279,7 +308,23 @@ def optimize(request: SearchRequest, provider: FlightProvider | None = None) -> 
         )
 
     days = _daterange(request.date_from, request.date_to)
-    ptab = _build_price_table(provider, origin, pool, days)
+    queries = _leg_queries(origin, pool, days)
+
+    # Protect API quotas: a real provider cannot brute-force thousands of legs.
+    if provider.is_network and len(queries) > settings.max_real_legs:
+        return SearchResponse(
+            request=request,
+            provider=provider.name,
+            best_route=None,
+            message=(
+                f"A busca exigiria {len(queries)} consultas de trecho ao provedor "
+                f"'{provider.name}', acima do limite de {settings.max_real_legs}. "
+                "Reduza a lista de candidatos, encurte a janela de datas ou use "
+                "menos destinos. (Dica: informe 'candidates' explicitamente.)"
+            ),
+        )
+
+    ptab = _build_price_table(provider, queries, settings.fetch_workers)
 
     # Assign each distinct country a bit so "distinct countries" is a cheap mask.
     country_index: dict[str, int] = {}

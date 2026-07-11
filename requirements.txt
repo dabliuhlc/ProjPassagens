@@ -1,8 +1,8 @@
 fastapi>=0.110
 uvicorn[standard]>=0.29
 pydantic>=2.6
-# Optional, only needed for the Amadeus real-price provider:
-# requests>=2.31
+# Needed for the Amadeus real-price provider:
+requests>=2.31
 # Dev/testing:
 pytest>=8.0
 httpx>=0.27

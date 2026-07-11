@@ -139,3 +139,35 @@ def test_infeasible_when_not_enough_destinations():
 def test_min_days_larger_than_window_rejected():
     with pytest.raises(ValueError):
         make_request(min_days=30)  # window is 14 days
+
+
+def test_network_provider_leg_guard_triggers():
+    """A network provider must not brute-force the whole dataset."""
+    from app.providers.mock import MockFlightProvider
+
+    class FakeNet(MockFlightProvider):
+        name = "amadeus"
+        is_network = True
+
+    # Full-Europe pool over a 14-day window is far above the default cap.
+    resp = optimize(make_request(), provider=FakeNet())
+    assert resp.best_route is None
+    assert "consultas de trecho" in (resp.message or "")
+
+
+def test_network_provider_ok_with_small_candidate_set():
+    from app.providers.mock import MockFlightProvider
+
+    class FakeNet(MockFlightProvider):
+        name = "amadeus"
+        is_network = True
+
+    resp = optimize(
+        make_request(
+            candidates=["Roma", "Praga", "Amsterdã", "Barcelona"],
+            unit=DestinationUnit.cities,
+        ),
+        provider=FakeNet(),
+    )
+    assert resp.best_route is not None
+    assert len(resp.best_route.cities) == 3
