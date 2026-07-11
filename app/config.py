@@ -58,6 +58,10 @@ class Settings:
     # "test" (free, cached data) or "production" (paid, live data).
     amadeus_env: str = os.getenv("AMADEUS_ENV", "test")
 
+    # Travelpayouts / Aviasales token (free, no paid plan).
+    # https://www.travelpayouts.com
+    travelpayouts_token: str | None = os.getenv("TRAVELPAYOUTS_TOKEN")
+
     # Persistent leg-price cache (SQLite). Keeps us well under API quotas and
     # makes repeat searches instant.
     cache_enabled: bool = _get_bool("PRICE_CACHE_ENABLED", True)
@@ -73,6 +77,9 @@ class Settings:
 
     def amadeus_configured(self) -> bool:
         return bool(self.amadeus_client_id and self.amadeus_client_secret)
+
+    def travelpayouts_configured(self) -> bool:
+        return bool(self.travelpayouts_token)
 
 
 settings = Settings()

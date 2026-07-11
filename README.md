@@ -46,10 +46,15 @@ trecho a um `FlightProvider` (`app/providers/`).
 
 - **`mock`** (padrão): preços determinísticos sintetizados a partir de
   distância geográfica, dia da semana e sazonalidade. Roda 100% offline.
+- **`travelpayouts`**: cliente real da API Travelpayouts/Aviasales — **grátis**
+  (token gratuito, sem plano pago), feita para tarifas mais baratas cacheadas.
+  Melhor encaixe para "menor preço".
 - **`amadeus`**: cliente real da API Amadeus Self-Service — token OAuth com
-  expiração, retry/backoff em rate-limit, sessão reutilizada e **cache
-  persistente** em disco. (Kiwi/Tequila, Skyscanner etc. seguem o mesmo
+  expiração, retry/backoff em rate-limit, sessão reutilizada. Tier `test`
+  gratuito ou `production` pago. (Kiwi/Tequila, Skyscanner etc. seguem o mesmo
   contrato.)
+
+Todos os providers de rede são envolvidos por um **cache persistente** em disco.
 
 ## Como rodar (offline, mock)
 
@@ -80,28 +85,39 @@ curl -X POST http://localhost:8000/api/search \
       }'
 ```
 
-## Cenário real (preços da Amadeus)
+## Cenário real — **de graça** (recomendado: Travelpayouts)
 
-1. **Crie uma conta gratuita** em <https://developers.amadeus.com> →
-   *My Self-Service Workspace* → crie um app para obter a **API Key** e o
-   **API Secret**.
-2. **Configure as credenciais:**
+Dá para rodar com preços reais **sem nenhum plano pago**. Basta um cadastro
+gratuito para obter um token.
+
+1. **Crie uma conta gratuita** em <https://www.travelpayouts.com> e copie seu
+   **API token** (sem cartão, sem plano pago).
+2. **Configure:**
    ```bash
    cp .env.example .env
-   # edite .env e preencha:
-   #   PROVIDER=amadeus
-   #   AMADEUS_CLIENT_ID=sua_key
-   #   AMADEUS_CLIENT_SECRET=seu_secret
-   #   AMADEUS_ENV=test          # gratuito, dados reais (porém em cache)
+   # edite .env:
+   #   PROVIDER=travelpayouts
+   #   TRAVELPAYOUTS_TOKEN=seu_token
    ```
-3. **Rode uma busca real.** Com provedor real convém **limitar os candidatos**
+3. **Rode uma busca real.** Com provedor de rede convém **limitar os candidatos**
    (a API tem cota); a busca "toda a Europa" faria milhares de consultas e é
    bloqueada por segurança (`MAX_REAL_LEGS`):
    ```bash
    python -m app.cli --origin Porto --from 2026-08-01 --to 2026-08-15 \
-       --min-days 7 --destinations 3 --provider amadeus \
+       --min-days 7 --destinations 3 --provider travelpayouts \
        --candidates Roma,Praga,Amsterda,Barcelona,Paris,Milao
    ```
+
+### Alternativa gratuita: Amadeus (tier `test`)
+
+Também grátis, com tarifas reais porém de cobertura de rotas mais limitada:
+
+1. Conta gratuita em <https://developers.amadeus.com> → *My Self-Service
+   Workspace* → crie um app para obter **API Key** e **API Secret**.
+2. No `.env`: `PROVIDER=amadeus`, `AMADEUS_CLIENT_ID=...`,
+   `AMADEUS_CLIENT_SECRET=...`, `AMADEUS_ENV=test`.
+3. Rode com `--provider amadeus`. Use `AMADEUS_ENV=production` (pago) só se
+   quiser tarifas ao vivo de todas as rotas.
 
 Detalhes que tornam o cenário real prático:
 
@@ -139,6 +155,7 @@ app/
   providers/
     base.py          # Interface FlightProvider
     mock.py          # Preços simulados determinísticos (offline)
+    travelpayouts.py # Cliente real Travelpayouts/Aviasales (grátis)
     amadeus.py       # Cliente real da Amadeus (token, retry, backoff)
     cache.py         # Cache persistente de preços (SQLite)
   static/index.html  # Interface web

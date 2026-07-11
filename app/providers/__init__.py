@@ -20,6 +20,10 @@ def _build(name: str) -> FlightProvider:
         from .amadeus import AmadeusFlightProvider
 
         return AmadeusFlightProvider()
+    if name == "travelpayouts":
+        from .travelpayouts import TravelpayoutsFlightProvider
+
+        return TravelpayoutsFlightProvider()
     raise ValueError(f"Provider desconhecido: {name!r}")
 
 

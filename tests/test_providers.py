@@ -73,6 +73,48 @@ def test_amadeus_same_origin_destination_is_none(monkeypatch):
     assert prov.price("OPO", "OPO", date(2026, 8, 1)) is None
 
 
+# -- Travelpayouts --------------------------------------------------------------
+class _FakeTPSession:
+    def __init__(self, prices_by_route):
+        self._prices = prices_by_route
+        self.calls = 0
+
+    def get(self, url, params=None, timeout=None):
+        self.calls += 1
+        key = (params["origin"], params["destination"])
+        price = self._prices.get(key)
+        data = [{"price": price}] if price is not None else []
+        return _FakeResponse(200, {"success": True, "data": data})
+
+
+def _make_travelpayouts(monkeypatch, prices):
+    monkeypatch.setenv("TRAVELPAYOUTS_TOKEN", "tok")
+    from app.providers.travelpayouts import TravelpayoutsFlightProvider
+
+    prov = TravelpayoutsFlightProvider(token="tok")
+    prov._session = _FakeTPSession(prices)
+    return prov
+
+
+def test_travelpayouts_parses_price(monkeypatch):
+    prov = _make_travelpayouts(monkeypatch, {("OPO", "FCO"): 87.0})
+    assert prov.price("OPO", "FCO", date(2026, 8, 1)) == 87.0
+    assert prov.is_network is True
+
+
+def test_travelpayouts_none_when_no_data(monkeypatch):
+    prov = _make_travelpayouts(monkeypatch, {})
+    assert prov.price("OPO", "ZZZ", date(2026, 8, 1)) is None
+
+
+def test_travelpayouts_requires_token(monkeypatch):
+    monkeypatch.delenv("TRAVELPAYOUTS_TOKEN", raising=False)
+    from app.providers.travelpayouts import TravelpayoutsFlightProvider
+
+    with pytest.raises(RuntimeError):
+        TravelpayoutsFlightProvider(token=None)
+
+
 def test_cache_avoids_second_provider_call(tmp_path):
     class Counting(MockFlightProvider):
         is_network = True
