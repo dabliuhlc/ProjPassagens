@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProjPassagens — Rotas no menor preço</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --accent: #38bdf8; --accent2: #22d3ee;
+      --text: #e2e8f0; --muted: #94a3b8; --ok: #34d399; --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: linear-gradient(160deg, #0f172a, #1e293b); color: var(--text);
+      min-height: 100vh; padding: 2rem 1rem;
+    }
+    .wrap { max-width: 860px; margin: 0 auto; }
+    h1 { font-size: 1.9rem; margin: 0 0 .25rem; }
+    h1 span { color: var(--accent); }
+    .sub { color: var(--muted); margin: 0 0 1.5rem; }
+    form {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 1.25rem; display: grid; gap: 1rem;
+      grid-template-columns: repeat(2, 1fr);
+    }
+    label { display: flex; flex-direction: column; gap: .35rem; font-size: .85rem; color: var(--muted); }
+    input, select {
+      background: #0f172a; border: 1px solid var(--border); color: var(--text);
+      border-radius: 8px; padding: .6rem .7rem; font-size: .95rem;
+    }
+    input:focus, select:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    .full { grid-column: 1 / -1; }
+    button {
+      grid-column: 1 / -1; background: linear-gradient(90deg, var(--accent), var(--accent2));
+      color: #05263a; font-weight: 700; border: 0; border-radius: 10px; padding: .8rem;
+      font-size: 1rem; cursor: pointer;
+    }
+    button:disabled { opacity: .6; cursor: wait; }
+    .results { margin-top: 1.5rem; display: grid; gap: 1rem; }
+    .route {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 1.25rem;
+    }
+    .route.best { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .route h3 { margin: 0 0 .25rem; display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+    .price { color: var(--ok); font-size: 1.4rem; font-weight: 800; white-space: nowrap; }
+    .meta { color: var(--muted); font-size: .85rem; margin-bottom: .9rem; }
+    .legs { display: grid; gap: .5rem; }
+    .leg {
+      display: grid; grid-template-columns: 1fr auto; gap: .5rem; align-items: center;
+      background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: .55rem .75rem;
+      font-size: .9rem;
+    }
+    .leg .path { font-weight: 600; }
+    .leg .when { color: var(--muted); font-size: .8rem; }
+    .leg .lp { color: var(--accent2); font-weight: 700; }
+    .badge { display: inline-block; background: #0f172a; border: 1px solid var(--border);
+      color: var(--accent); border-radius: 999px; padding: .1rem .55rem; font-size: .75rem; margin-right: .3rem; }
+    .msg { color: #fca5a5; }
+    .foot { color: var(--muted); font-size: .78rem; margin-top: 2rem; text-align: center; }
+    @media (max-width: 620px) { form { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1><span>✈ ProjPassagens</span></h1>
+    <p class="sub">Escolha origem, janela de datas e quantos destinos — encontramos a rota multi-cidade mais barata.</p>
+
+    <form id="form">
+      <label>Origem
+        <input id="origin" value="Porto" placeholder="Cidade ou código IATA" required />
+      </label>
+      <label>Provedor de preços
+        <select id="provider">
+          <option value="mock">Simulado (mock)</option>
+          <option value="amadeus">Amadeus (requer chave)</option>
+        </select>
+      </label>
+      <label>Data inicial
+        <input id="date_from" type="date" value="2026-08-01" required />
+      </label>
+      <label>Data final
+        <input id="date_to" type="date" value="2026-08-15" required />
+      </label>
+      <label>Mínimo de dias de viagem
+        <input id="min_days" type="number" min="1" value="7" required />
+      </label>
+      <label>Quantidade de destinos
+        <input id="num" type="number" min="1" value="3" required />
+      </label>
+      <label>Contar por
+        <select id="unit">
+          <option value="countries">Países (distintos)</option>
+          <option value="cities">Cidades</option>
+        </select>
+      </label>
+      <label>Mín. de noites por parada
+        <input id="min_nights" type="number" min="0" value="1" required />
+      </label>
+      <label class="full">Destinos candidatos (opcional, separados por vírgula)
+        <input id="candidates" placeholder="ex: Roma, Praga, Amsterdã — vazio = todos" />
+      </label>
+      <button type="submit" id="btn">Buscar melhor rota</button>
+    </form>
+
+    <div class="results" id="results"></div>
+    <p class="foot">Preços simulados de forma determinística a partir de distância, dia da semana e sazonalidade. Troque o provedor para dados reais.</p>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const fmt = (n) => "€ " + n.toFixed(2).replace(".", ",");
+    const fmtDate = (s) => { const [y,m,d] = s.split("-"); return `${d}/${m}`; };
+
+    function routeCard(route, best) {
+      const legs = route.legs.map(l => `
+        <div class="leg">
+          <div>
+            <div class="path">${l.origin_city} → ${l.destination_city} <span class="when">(${l.origin}→${l.destination})</span></div>
+            <div class="when">${fmtDate(l.date)}</div>
+          </div>
+          <div class="lp">${fmt(l.price)}</div>
+        </div>`).join("");
+      const tag = best ? '<span class="badge">MELHOR ROTA</span>' : '';
+      const chips = route.countries.map(c => `<span class="badge">${c}</span>`).join("");
+      return `
+        <div class="route ${best ? "best" : ""}">
+          <h3><span>${tag}${route.cities.join(" • ")}</span><span class="price">${fmt(route.total_price)}</span></h3>
+          <div class="meta">${chips} · ${route.nights} noites · ${fmtDate(route.departure_date)} a ${fmtDate(route.return_date)}</div>
+          <div class="legs">${legs}</div>
+        </div>`;
+    }
+
+    $("form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = $("btn"); btn.disabled = true; btn.textContent = "Buscando…";
+      const results = $("results"); results.innerHTML = "";
+      const candRaw = $("candidates").value.trim();
+      const body = {
+        origin: $("origin").value,
+        date_from: $("date_from").value,
+        date_to: $("date_to").value,
+        min_days: parseInt($("min_days").value, 10),
+        num_destinations: parseInt($("num").value, 10),
+        unit: $("unit").value,
+        min_nights_per_stop: parseInt($("min_nights").value, 10),
+        provider: $("provider").value,
+        candidates: candRaw ? candRaw.split(",").map(s => s.trim()).filter(Boolean) : null,
+      };
+      try {
+        const resp = await fetch("/api/search", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          results.innerHTML = `<div class="route"><p class="msg">${data.detail || "Erro na busca."}</p></div>`;
+          return;
+        }
+        if (!data.best_route) {
+          results.innerHTML = `<div class="route"><p class="msg">${data.message || "Nenhuma rota encontrada."}</p></div>`;
+          return;
+        }
+        let html = routeCard(data.best_route, true);
+        if (data.alternatives && data.alternatives.length) {
+          html += '<p class="sub" style="margin:.5rem 0 0">Alternativas</p>';
+          html += data.alternatives.map(r => routeCard(r, false)).join("");
+        }
+        results.innerHTML = html;
+      } catch (err) {
+        results.innerHTML = `<div class="route"><p class="msg">Falha de rede: ${err}</p></div>`;
+      } finally {
+        btn.disabled = false; btn.textContent = "Buscar melhor rota";
+      }
+    });
+  </script>
+</body>
+</html>
